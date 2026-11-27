@@ -1,6 +1,6 @@
 {
   "name": "Carrier Artifacts RestAPI Plugin",
-  "version": "0.35",
+  "version": "0.36",
   "depends_on": [
     "shared",
     "secrets"
