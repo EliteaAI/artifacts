@@ -50,6 +50,8 @@ class ProjectAPI(api_tools.APIModeHandler):
              "description": "Project identifier."},
             {"name": "configuration_title", "in": "query", "schema": {"type": "string"},
              "description": "Optional S3 configuration title override."},
+            {"name": "with_size", "in": "query", "schema": {"type": "boolean", "default": True},
+             "description": "Set to false to skip the per-bucket size calculation (names and tags only)."},
         ],
         available_to_users=True,
     )
@@ -76,18 +78,21 @@ class ProjectAPI(api_tools.APIModeHandler):
                 if bucket_permissions:
                     buckets = [b for b in buckets if b in bucket_permissions]
 
+        with_size = request.args.get('with_size', 'true').lower() != 'false'
+        load_metas = getattr(mc, 'load_metas', None)
+        # Engines without load_metas fall back to one tag lookup per bucket.
+        metas = load_metas(buckets) if callable(load_metas) else None
         rows = []
         for bucket in buckets:
-            bucket_size = mc.get_bucket_size(bucket)
-            response = mc.get_bucket_tags(bucket)
-            tags = {tag['Key']: tag['Value'] for tag in response['TagSet']} if response else {}
-            rows.append(dict(name=bucket,
-                             tags=tags,
-                             size=size(bucket_size),
-                             # id=f"p--{project_id}.{bucket}"
-                             id=mc.format_bucket_name(bucket)
-                             ),
-                        )
+            if metas is not None:
+                tags = (metas.get(bucket) or {}).get('tags') or {}
+            else:
+                response = mc.get_bucket_tags(bucket)
+                tags = {tag['Key']: tag['Value'] for tag in response['TagSet']} if response else {}
+            row = dict(name=bucket, tags=tags, id=mc.format_bucket_name(bucket))
+            if with_size:
+                row['size'] = size(mc.get_bucket_size(bucket))
+            rows.append(row)
         rows.sort(key=lambda x: x['name'])
         return {"total": len(rows), "rows": rows}, 200
 
