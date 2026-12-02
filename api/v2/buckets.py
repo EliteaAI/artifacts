@@ -146,8 +146,7 @@ class ProjectAPI(api_tools.APIModeHandler):
         except AttributeError:
             return {'error': f'Error accessing s3: {configuration_title}'}, 400
 
-        bucket_names = mc.list_bucket()
-        if bucket in bucket_names:
+        if mc.bucket_exists(bucket):
             return {"message": f"Bucket with name {bucket} already exists"}, 400
 
         days = calculate_retention_days(project, expiration_value, expiration_measure)
