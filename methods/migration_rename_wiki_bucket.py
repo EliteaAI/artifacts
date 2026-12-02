@@ -68,9 +68,7 @@ class Method:
 
                 try:
                     mc = MinioClient(project)
-                    buckets = mc.list_bucket()
-
-                    if OLD_BUCKET not in buckets:
+                    if not mc.bucket_exists(OLD_BUCKET):
                         continue
 
                     results["projects_with_old_bucket"] += 1
@@ -79,7 +77,7 @@ class Method:
                         project_name, OLD_BUCKET, NEW_BUCKET,
                     )
 
-                    if NEW_BUCKET not in buckets:
+                    if not mc.bucket_exists(NEW_BUCKET):
                         mc.create_bucket(NEW_BUCKET)
 
                     existing_keys = {f["name"] for f in mc.list_files(NEW_BUCKET)}
