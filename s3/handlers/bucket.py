@@ -131,8 +131,7 @@ class BucketHandler:
         """
         try:
             # Check if bucket already exists
-            existing_buckets = self.mc.list_bucket()
-            if bucket_name in existing_buckets:
+            if self.mc.bucket_exists(bucket_name):
                 return error_response(
                     code='BucketAlreadyExists',
                     message=f'Bucket {bucket_name} already exists',
@@ -173,8 +172,7 @@ class BucketHandler:
         """
         try:
             # Check if bucket exists
-            existing_buckets = self.mc.list_bucket()
-            if bucket_name not in existing_buckets:
+            if not self.mc.bucket_exists(bucket_name):
                 return error_response(
                     code='NoSuchBucket',
                     message=f'Bucket {bucket_name} does not exist',
@@ -215,8 +213,7 @@ class BucketHandler:
         """
         try:
             # Check if bucket exists
-            existing_buckets = self.mc.list_bucket()
-            if bucket_name not in existing_buckets:
+            if not self.mc.bucket_exists(bucket_name):
                 return error_response(
                     code='NoSuchBucket',
                     message=f'Bucket {bucket_name} does not exist',
@@ -243,8 +240,7 @@ class BucketHandler:
         """
         try:
             # Check if bucket exists
-            existing_buckets = self.mc.list_bucket()
-            if bucket_name not in existing_buckets:
+            if not self.mc.bucket_exists(bucket_name):
                 return error_response(
                     code='NoSuchBucket',
                     message=f'Bucket {bucket_name} does not exist',
@@ -284,8 +280,7 @@ class BucketHandler:
         """
         try:
             # Check if bucket exists
-            existing_buckets = self.mc.list_bucket()
-            if bucket_name not in existing_buckets:
+            if not self.mc.bucket_exists(bucket_name):
                 return error_response(
                     code='NoSuchBucket',
                     message=f'Bucket {bucket_name} does not exist',
@@ -319,8 +314,7 @@ class BucketHandler:
         """
         try:
             # Check if source bucket exists
-            existing_buckets = self.mc.list_bucket()
-            if source_bucket not in existing_buckets:
+            if not self.mc.bucket_exists(source_bucket):
                 return error_response(
                     code='NoSuchBucket',
                     message=f'Source bucket {source_bucket} does not exist',
@@ -329,7 +323,7 @@ class BucketHandler:
                 )
 
             # Check if destination bucket exists
-            if dest_bucket not in existing_buckets:
+            if not self.mc.bucket_exists(dest_bucket):
                 return error_response(
                     code='NoSuchBucket',
                     message=f'Destination bucket {dest_bucket} does not exist',
