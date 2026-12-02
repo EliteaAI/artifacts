@@ -149,7 +149,7 @@ class RPC:
                     pass
             
             # Create bucket if it doesn't exist
-            if create_if_not_exists and bucket not in mc.list_bucket():
+            if create_if_not_exists and not mc.bucket_exists(bucket):
                 mc.create_bucket(
                     bucket=bucket,
                     bucket_type='local',
