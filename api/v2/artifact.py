@@ -2,7 +2,6 @@ import urllib.parse
 
 from flask import send_file, request
 from io import BytesIO
-from hurry.filesize import size
 from pylon.core.tools import log
 from botocore.exceptions import ClientError
 
@@ -170,7 +169,7 @@ class ProjectAPI(api_tools.APIModeHandler):
         # Delete from S3
         mc.remove_file(bucket, decoded_filename)
 
-        return {"message": "Deleted", "size": size(mc.get_bucket_size(bucket))}, 200
+        return {"message": "Deleted"}, 200
 
 
 
