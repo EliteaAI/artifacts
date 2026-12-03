@@ -219,7 +219,7 @@ class ProjectAPI(api_tools.APIModeHandler):
             for fname in filenames:
                 mc.remove_file(bucket, fname)
 
-        return {"message": "Deleted", "size": size(mc.get_bucket_size(bucket))}, 200
+        return {"message": "Deleted"}, 200
 
 
 class API(api_tools.APIBase):
