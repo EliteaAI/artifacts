@@ -51,7 +51,7 @@ class ProjectAPI(api_tools.APIModeHandler):
             {"name": "configuration_title", "in": "query", "schema": {"type": "string"},
              "description": "Optional S3 configuration title override."},
             {"name": "with_size", "in": "query", "schema": {"type": "boolean", "default": True},
-             "description": "Set to false to skip the per-bucket size calculation (names and tags only)."},
+             "description": "Set to false to omit sizes. Sizes are the stored ones (recalculated nightly and on every upload or delete), see size_updated_at."},
         ],
         available_to_users=True,
     )
@@ -82,6 +82,8 @@ class ProjectAPI(api_tools.APIModeHandler):
         load_metas = getattr(mc, 'load_metas', None)
         # Engines without load_metas fall back to one tag lookup per bucket.
         metas = load_metas(buckets) if callable(load_metas) else None
+        get_stored_sizes = getattr(mc, 'get_stored_sizes', None)
+        sizes = get_stored_sizes(buckets, metas=metas) if with_size and callable(get_stored_sizes) else {}
         rows = []
         for bucket in buckets:
             if metas is not None:
@@ -91,7 +93,13 @@ class ProjectAPI(api_tools.APIModeHandler):
                 tags = {tag['Key']: tag['Value'] for tag in response['TagSet']} if response else {}
             row = dict(name=bucket, tags=tags, id=mc.format_bucket_name(bucket))
             if with_size:
-                row['size'] = size(mc.get_bucket_size(bucket))
+                stored = sizes.get(bucket)
+                if stored:
+                    row['size'] = size(stored['size'])
+                    row['size_updated_at'] = stored['size_updated_at']
+                else:
+                    row['size'] = size(mc.get_bucket_size(bucket)) if get_stored_sizes is None else size(0)
+                    row['size_updated_at'] = None
             rows.append(row)
         rows.sort(key=lambda x: x['name'])
         return {"total": len(rows), "rows": rows}, 200
