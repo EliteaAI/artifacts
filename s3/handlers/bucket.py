@@ -20,7 +20,7 @@ from datetime import datetime
 from flask import Response
 
 from pylon.core.tools import log
-from tools import MinioClient
+from tools import MinioClient, lifecycle_from_meta
 
 from ..responses import (
     list_buckets_response,
@@ -43,6 +43,26 @@ class BucketHandler:
         self.bucket_permissions = bucket_permissions or {}
         self.mc = MinioClient(project)
 
+    def _add_lifecycle_and_pin(self, bucket_info: dict, bucket_name: str) -> None:
+        """Per-bucket lookups for engines without batched metadata."""
+        try:
+            lifecycle = self.mc.get_bucket_lifecycle(bucket_name)
+            rules = lifecycle.get('Rules', [])
+            if rules:
+                retention_days = rules[0].get('Expiration', {}).get('Days')
+                if retention_days:
+                    bucket_info['retention_days'] = retention_days
+        except Exception as lifecycle_err:
+            log.debug(f"No lifecycle policy for bucket {bucket_name}: {lifecycle_err}")
+            bucket_info['retention_days'] = None
+        try:
+            tags_response = self.mc.get_bucket_tags(bucket_name)
+            tags = {tag['Key']: tag['Value'] for tag in tags_response.get('TagSet', [])} if tags_response else {}
+            bucket_info['is_pinned'] = tags.get('is_pinned', 'false') == 'true'
+        except Exception as tag_err:
+            log.debug(f"Failed to get tags for bucket {bucket_name}: {tag_err}")
+            bucket_info['is_pinned'] = False
+
     def list_buckets(self) -> Response:
         """
         List all buckets for the authenticated project.
@@ -63,7 +83,11 @@ class BucketHandler:
                     if b not in self.bucket_permissions or self.bucket_permissions[b]
                 ]
 
-            # Build bucket list with metadata
+            # Build bucket list with metadata; sizes are the stored ones, never a file walk.
+            load_metas = getattr(self.mc, 'load_metas', None)
+            metas = load_metas(buckets) if callable(load_metas) else None
+            get_stored_sizes = getattr(self.mc, 'get_stored_sizes', None)
+            sizes = get_stored_sizes(buckets, metas=metas) if callable(get_stored_sizes) else {}
             bucket_list = []
             for bucket_name in buckets:
                 bucket_info = {
@@ -74,35 +98,28 @@ class BucketHandler:
                     ) else ['read'],
                 }
 
-                # Get bucket size
-                try:
-                    bucket_size = self.mc.get_bucket_size(bucket_name)
-                    bucket_info['size'] = bucket_size
-                except Exception as size_err:
-                    log.debug(f"Failed to get size for bucket {bucket_name}: {size_err}")
-                    bucket_info['size'] = 0
+                stored = sizes.get(bucket_name)
+                if stored is not None:
+                    bucket_info['size'] = stored['size']
+                    bucket_info['size_updated_at'] = stored['size_updated_at']
+                elif get_stored_sizes is None:
+                    try:
+                        bucket_info['size'] = self.mc.get_bucket_size(bucket_name)
+                    except Exception as size_err:
+                        log.debug(f"Failed to get size for bucket {bucket_name}: {size_err}")
+                        bucket_info['size'] = 0
+                else:
+                    bucket_info['size'] = 0  # not measured yet; size_updated_at stays absent
 
-                # Try to get lifecycle/retention info
-                try:
-                    lifecycle = self.mc.get_bucket_lifecycle(bucket_name)
-                    rules = lifecycle.get('Rules', [])
-                    if rules:
-                        expiration = rules[0].get('Expiration', {})
-                        retention_days = expiration.get('Days')
-                        if retention_days:
-                            bucket_info['retention_days'] = retention_days
-                except Exception as lifecycle_err:
-                    log.debug(f"No lifecycle policy for bucket {bucket_name}: {lifecycle_err}")
-                    bucket_info['retention_days'] = None
-
-                # Get is_pinned from bucket tags
-                try:
-                    tags_response = self.mc.get_bucket_tags(bucket_name)
-                    tags = {tag['Key']: tag['Value'] for tag in tags_response.get('TagSet', [])} if tags_response else {}
-                    bucket_info['is_pinned'] = tags.get('is_pinned', 'false') == 'true'
-                except Exception as tag_err:
-                    log.debug(f"Failed to get tags for bucket {bucket_name}: {tag_err}")
-                    bucket_info['is_pinned'] = False
+                if metas is not None:
+                    meta = metas.get(bucket_name) or {}
+                    rules = lifecycle_from_meta(meta).get('Rules', [])
+                    retention_days = rules[0].get('Expiration', {}).get('Days') if rules else None
+                    if retention_days:
+                        bucket_info['retention_days'] = retention_days
+                    bucket_info['is_pinned'] = (meta.get('tags') or {}).get('is_pinned', 'false') == 'true'
+                else:
+                    self._add_lifecycle_and_pin(bucket_info, bucket_name)
 
                 bucket_list.append(bucket_info)
 
