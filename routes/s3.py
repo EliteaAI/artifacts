@@ -35,6 +35,7 @@ from ..utils.utils import check_bucket_perm_from_dict, is_platform_managed_bucke
 PERM_CREATE = 'configuration.artifacts.artifacts.create'
 PERM_EDIT = 'configuration.artifacts.artifacts.edit'
 PERM_DELETE = 'configuration.artifacts.artifacts.delete'
+ATTACHMENT_DEFAULT_BUCKET = 'attachments'
 
 
 def _check_bucket_perm(credential: dict, bucket: str, required: str) -> bool:
@@ -54,6 +55,16 @@ def _has_role_permission(credential: dict, permission: str) -> bool:
     except Exception:  # pylint: disable=W0703
         log.exception("S3 role permission check failed")
         return False
+
+
+def _is_attachment_bucket(rpc_manager, project_id: int, bucket: str) -> bool:
+    """Conversation attachments bucket (as elitea_core resolves it): chat, agents and skills write there for any member."""
+    try:
+        attachment_bucket = rpc_manager.timeout(5).elitea_core_get_attachment_bucket(project_id=project_id)
+    except Exception:  # pylint: disable=W0703
+        log.warning("Could not resolve attachment bucket for project %s, using default", project_id)
+        attachment_bucket = None
+    return (bucket or '').removeprefix(f'p--{project_id}.') == (attachment_bucket or ATTACHMENT_DEFAULT_BUCKET)
 
 
 def _role_denied(permission: str):
@@ -109,7 +120,7 @@ class Route:  # pylint: disable=E1101,R0903
 
         method = flask.request.method
         required_perm = 'write' if method in ('PUT', 'DELETE') else 'read'
-        if method in ('PUT', 'DELETE'):
+        if method in ('PUT', 'DELETE') and not _is_attachment_bucket(self.context.rpc_manager, project_id, bucket):
             role_perm = PERM_CREATE if method == 'PUT' else PERM_DELETE
             if not _has_role_permission(credential, role_perm):
                 return _role_denied(role_perm)
@@ -164,7 +175,12 @@ class Route:  # pylint: disable=E1101,R0903
         credential = auth_result['credential']
         project_id = credential['project_id']
 
-        if not _has_role_permission(credential, PERM_EDIT):
+        rpc_manager = self.context.rpc_manager
+        touches_user_bucket = not (
+            _is_attachment_bucket(rpc_manager, project_id, source_bucket)
+            and _is_attachment_bucket(rpc_manager, project_id, destination_bucket)
+        )
+        if touches_user_bucket and not _has_role_permission(credential, PERM_EDIT):
             return _role_denied(PERM_EDIT)
         if not _check_bucket_perm(credential, source_bucket, 'read'):
             return responses.error_response('AccessDenied', 'Access denied to source bucket', status_code=403)
@@ -195,7 +211,7 @@ class Route:  # pylint: disable=E1101,R0903
         project_id = credential['project_id']
 
         obj_required = 'write' if flask.request.method in ('PUT', 'DELETE', 'POST') else 'read'
-        if obj_required == 'write':
+        if obj_required == 'write' and not _is_attachment_bucket(self.context.rpc_manager, project_id, bucket):
             role_perm = PERM_DELETE if flask.request.method == 'DELETE' else PERM_CREATE
             if not _has_role_permission(credential, role_perm):
                 return _role_denied(role_perm)
