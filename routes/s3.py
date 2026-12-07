@@ -21,7 +21,7 @@ import flask
 from pylon.core.tools import log
 from pylon.core.tools import web
 
-from tools import MinioClient
+from tools import MinioClient, auth
 
 from ..s3.auth import verify_s3_auth
 from ..s3 import responses
@@ -32,10 +32,44 @@ from ..s3.handlers.multipart import MultipartHandler
 from ..utils.utils import check_bucket_perm_from_dict, is_platform_managed_bucket
 
 
+PERM_CREATE = 'configuration.artifacts.artifacts.create'
+PERM_EDIT = 'configuration.artifacts.artifacts.edit'
+PERM_DELETE = 'configuration.artifacts.artifacts.delete'
+ATTACHMENT_DEFAULT_BUCKET = 'attachments'
+
+
 def _check_bucket_perm(credential: dict, bucket: str, required: str) -> bool:
     """Return True if the credential has the required permission for the bucket."""
     return not is_platform_managed_bucket(credential['project_id'], bucket) and check_bucket_perm_from_dict(
         credential.get('bucket_permissions', {}), bucket, required
+    )
+
+
+def _has_role_permission(credential: dict, permission: str) -> bool:
+    """Return True if the credential's user holds the project role permission (as the REST API requires)."""
+    try:
+        granted = auth.get_user_permissions(
+            credential['user_id'], mode='default', project_id=credential['project_id']
+        )
+        return auth.has_access(set(granted), [permission])
+    except Exception:  # pylint: disable=W0703
+        log.exception("S3 role permission check failed")
+        return False
+
+
+def _is_attachment_bucket(rpc_manager, project_id: int, bucket: str) -> bool:
+    """Conversation attachments bucket (as elitea_core resolves it): chat, agents and skills write there for any member."""
+    try:
+        attachment_bucket = rpc_manager.timeout(5).elitea_core_get_attachment_bucket(project_id=project_id)
+    except Exception:  # pylint: disable=W0703
+        log.warning("Could not resolve attachment bucket for project %s, using default", project_id)
+        attachment_bucket = None
+    return (bucket or '').removeprefix(f'p--{project_id}.') == (attachment_bucket or ATTACHMENT_DEFAULT_BUCKET)
+
+
+def _role_denied(permission: str):
+    return responses.error_response(
+        'AccessDenied', f'Missing permission: {permission}', status_code=403
     )
 
 
@@ -86,6 +120,10 @@ class Route:  # pylint: disable=E1101,R0903
 
         method = flask.request.method
         required_perm = 'write' if method in ('PUT', 'DELETE') else 'read'
+        if method in ('PUT', 'DELETE') and not _is_attachment_bucket(self.context.rpc_manager, project_id, bucket):
+            role_perm = PERM_CREATE if method == 'PUT' else PERM_DELETE
+            if not _has_role_permission(credential, role_perm):
+                return _role_denied(role_perm)
         if not _check_bucket_perm(credential, bucket, required_perm):
             return responses.error_response('AccessDenied', 'Access denied to this bucket', status_code=403)
 
@@ -137,6 +175,13 @@ class Route:  # pylint: disable=E1101,R0903
         credential = auth_result['credential']
         project_id = credential['project_id']
 
+        rpc_manager = self.context.rpc_manager
+        touches_user_bucket = not (
+            _is_attachment_bucket(rpc_manager, project_id, source_bucket)
+            and _is_attachment_bucket(rpc_manager, project_id, destination_bucket)
+        )
+        if touches_user_bucket and not _has_role_permission(credential, PERM_EDIT):
+            return _role_denied(PERM_EDIT)
         if not _check_bucket_perm(credential, source_bucket, 'read'):
             return responses.error_response('AccessDenied', 'Access denied to source bucket', status_code=403)
         if not _check_bucket_perm(credential, destination_bucket, 'write'):
@@ -166,6 +211,10 @@ class Route:  # pylint: disable=E1101,R0903
         project_id = credential['project_id']
 
         obj_required = 'write' if flask.request.method in ('PUT', 'DELETE', 'POST') else 'read'
+        if obj_required == 'write' and not _is_attachment_bucket(self.context.rpc_manager, project_id, bucket):
+            role_perm = PERM_DELETE if flask.request.method == 'DELETE' else PERM_CREATE
+            if not _has_role_permission(credential, role_perm):
+                return _role_denied(role_perm)
         if not _check_bucket_perm(credential, bucket, obj_required):
             return responses.error_response('AccessDenied', 'Access denied to this bucket', status_code=403)
 
