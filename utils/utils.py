@@ -25,6 +25,12 @@ DEFAULT_MAX_FILE_UPLOAD_SIZE_MB = 150
 # Valid bucket permission values
 VALID_BUCKET_PERMISSIONS = {'read', 'write'}
 
+# What the existence check says about one file
+FILE_STATUS_EXISTS = 'exists'
+FILE_STATUS_NOT_FOUND = 'not_found'
+FILE_STATUS_FORBIDDEN = 'forbidden'
+FILE_STATUS_UNKNOWN = 'unknown'
+
 PLATFORM_MANAGED_BUCKETS = frozenset({'skill-files'})
 PLATFORM_MANAGED_BUCKET_ERROR = 'This bucket is managed by the platform'
 
