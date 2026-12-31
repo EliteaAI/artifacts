@@ -18,7 +18,7 @@
 
 import hashlib
 import mimetypes
-from datetime import datetime
+from datetime import datetime, timezone
 from flask import request, Response
 
 from pylon.core.tools import log
@@ -300,6 +300,40 @@ class ObjectHandler:
                 status_code=500
             )
 
+    @staticmethod
+    def _http_date(value) -> str:
+        """An object's modified time (datetime or ISO string) as an HTTP date; '' when it cannot be read.
+
+        A time without a zone is taken as UTC, the same rule the bucket listing applies.
+        """
+        try:
+            if isinstance(value, str):
+                value = datetime.fromisoformat(value.replace('Z', '+00:00'))
+            if value.tzinfo is not None:
+                value = value.astimezone(timezone.utc).replace(tzinfo=None)
+            return value.strftime('%a, %d %b %Y %H:%M:%S GMT')
+        except (AttributeError, TypeError, ValueError):
+            return ''
+
+    def _get_last_modified(self, bucket_name: str, key: str) -> str:
+        """The object's real last-modified time as an HTTP date; '' when unknown (never the current time)."""
+        s3_client = getattr(self.mc, 's3_client', None)
+        if s3_client is not None:
+            # S3/MinIO engine: one direct lookup by key
+            try:
+                found = s3_client.head_object(Bucket=self.mc.format_bucket_name(bucket_name), Key=key)
+                return self._http_date(found.get('LastModified'))
+            except Exception as e:  # pylint: disable=broad-except
+                log.debug("Direct modified-time lookup failed for %s/%s: %s", bucket_name, key, e)
+        # Other storage engines: read it from the file listing
+        try:
+            for item in self.mc.list_files(bucket_name):
+                if item.get('name') == key:
+                    return self._http_date(item.get('modified'))
+        except Exception as e:  # pylint: disable=broad-except
+            log.debug("Listing modified-time lookup failed for %s/%s: %s", bucket_name, key, e)
+        return ''
+
     def head_object(self, bucket_name: str, key: str) -> Response:
         """
         Get object metadata without downloading the body.
@@ -341,7 +375,7 @@ class ObjectHandler:
                 content_length=file_size,
                 content_type=content_type,
                 etag=etag,
-                last_modified=datetime.utcnow().strftime('%a, %d %b %Y %H:%M:%S GMT')
+                last_modified=self._get_last_modified(bucket_name, key)
             )
 
         except Exception as e:
