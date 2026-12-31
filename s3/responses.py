@@ -343,7 +343,6 @@ def head_response(content_length: int = 0, content_type: str = 'application/octe
     Generate HEAD response with metadata headers.
     """
     headers = {
-        'Content-Length': str(content_length),
         'Content-Type': content_type,
         'Accept-Ranges': 'bytes'
     }
@@ -358,7 +357,11 @@ def head_response(content_length: int = 0, content_type: str = 'application/octe
         for key, value in metadata.items():
             headers[f'x-amz-meta-{key}'] = value
 
-    return Response('', status=200, headers=headers)
+    response = Response('', status=200, headers=headers)
+    # Set after construction: passing Content-Length to the constructor with an empty body
+    # makes Flask/Werkzeug reset it to 0, so clients read every object as empty.
+    response.headers['Content-Length'] = str(content_length)
+    return response
 
 
 def initiate_multipart_upload_response(bucket: str, key: str,
